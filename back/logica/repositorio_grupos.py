@@ -1,7 +1,9 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from back.logica.modelos import Actividad, Gasto, Grupo, Invitacion, Liquidacion
+from back.logica.modelos import (
+    Actividad, Frecuencia, Gasto, GastoRecurrente, Grupo, Invitacion, Liquidacion,
+)
 
 
 class RepositorioGrupos(ABC):
@@ -20,7 +22,8 @@ class RepositorioGrupos(ABC):
     @abstractmethod
     def crear_gasto(self, grupo_id: int, concepto: str, importe: int, pagador_id: int,
                     participantes: list[int], creado_por: int, fecha: str,
-                    pesos: Optional[dict[int, int]] = None) -> Gasto: ...
+                    pesos: Optional[dict[int, int]] = None,
+                    recurrente_id: Optional[int] = None) -> Gasto: ...
 
     @abstractmethod
     def obtener_gasto(self, id: int) -> Optional[Gasto]: ...
@@ -58,3 +61,25 @@ class RepositorioGrupos(ABC):
 
     @abstractmethod
     def eliminar_invitacion(self, id: int) -> None: ...
+
+    # --- gastos recurrentes ---------------------------------------------------
+    @abstractmethod
+    def crear_recurrente(self, grupo_id: int, concepto: str, importe: int, pagador_id: int,
+                         participantes: list[int], pesos: dict[int, int],
+                         frecuencia: Frecuencia, inicio: str, creado_por: int,
+                         creado_en: str) -> GastoRecurrente: ...
+
+    @abstractmethod
+    def obtener_recurrente(self, id: int) -> Optional[GastoRecurrente]: ...
+
+    @abstractmethod
+    def listar_recurrentes(self, grupo_id: int) -> list[GastoRecurrente]: ...
+
+    @abstractmethod
+    def eliminar_recurrente(self, id: int) -> None: ...
+
+    @abstractmethod
+    def avanzar_recurrente(self, id: int, generados: int) -> bool:
+        """Pasa el contador de `generados` a `generados + 1` solo si sigue valiendo
+        `generados`. Devuelve si lo ha conseguido. Así, si dos peticiones llegan a la vez,
+        solo una genera el gasto de cada fecha y nunca se duplica."""

@@ -1,8 +1,8 @@
 """Grupos de gasto compartido: reglas de negocio. Todos los permisos se comprueban aquí,
 en el servidor: ser miembro del grupo es lo que da acceso a verlo y a tocarlo."""
 import logging
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable
 
 from back.logica.correo import EnviadorCorreo, ErrorEnvio
@@ -11,8 +11,10 @@ from back.logica.errores import (
     YaEsMiembro,
 )
 from back.logica.modelos import (
-    Actividad, Estado, Gasto, Grupo, Invitacion, Liquidacion, Usuario,
+    Actividad, Estado, Frecuencia, Gasto, GastoRecurrente, Grupo, Invitacion, Liquidacion,
+    Usuario,
 )
+from back.logica.recurrencia import fecha_de_ocurrencia
 from back.logica.repositorio_grupos import RepositorioGrupos
 from back.logica.saldos import calcular_saldos, simplificar
 from back.logica.servicio import PATRON_EMAIL, ServicioUsuarios
@@ -29,6 +31,10 @@ MAX_INVITACIONES_PENDIENTES = 10   # por grupo: evita usar la app para enviar co
 LIMITE_ACTIVIDAD = 50
 DURACION_INVITACION = timedelta(days=14)
 ESPERA_RECORDATORIO = timedelta(hours=24)
+MAX_RECURRENTES = 20               # por grupo
+MAX_ATRASO_INICIO = timedelta(days=31)     # la primera fecha puede ser de hace un mes...
+MAX_ADELANTO_INICIO = timedelta(days=366)  # ...o de dentro de un año como mucho
+MAX_GENERADOS_POR_VEZ = 60         # tope de gastos que se ponen al día en una sola petición
 MENSAJE_NO_ENCONTRADO = "El grupo no existe o no eres miembro"
 
 
@@ -46,6 +52,7 @@ class DetalleGrupo:
     transferencias: list[tuple[int, int, int]]
     actividad: list[Actividad]
     invitaciones: list[Invitacion]
+    recurrentes: list[GastoRecurrente] = field(default_factory=list)
 
 
 class ServicioGrupos:
@@ -160,10 +167,12 @@ class ServicioGrupos:
         return grupo, "invitado"
 
     # --- gastos ---------------------------------------------------------------
-    def registrar_gasto(self, usuario: Usuario, grupo_id: int, concepto: str, importe: int,
-                        pagador_id: int, participantes: list[int],
-                        pesos: dict[int, int] | None = None) -> Gasto:
-        grupo = self._grupo_de_miembro(usuario, grupo_id)
+    @staticmethod
+    def _validar_gasto(grupo: Grupo, concepto: str, importe: int, pagador_id: int,
+                       participantes: list[int],
+                       pesos: dict[int, int] | None) -> tuple[str, dict[int, int]]:
+        """Reglas comunes a un gasto y a un gasto recurrente. Devuelve el concepto limpio
+        y los pesos que hay que guardar."""
         concepto = (concepto or "").strip()
         if not concepto:
             raise DatosInvalidos("El gasto necesita un concepto")
@@ -187,7 +196,14 @@ class ServicioGrupos:
         if any(not 1 <= peso <= MAX_PESO for peso in pesos.values()):
             raise DatosInvalidos(f"Las partes de cada persona deben estar entre 1 y {MAX_PESO}")
         # Solo se guardan los pesos distintos de 1: un gasto sin pesos es un reparto igual
-        pesos = {uid: p for uid, p in pesos.items() if p != 1}
+        return concepto, {uid: p for uid, p in pesos.items() if p != 1}
+
+    def registrar_gasto(self, usuario: Usuario, grupo_id: int, concepto: str, importe: int,
+                        pagador_id: int, participantes: list[int],
+                        pesos: dict[int, int] | None = None) -> Gasto:
+        grupo = self._grupo_de_miembro(usuario, grupo_id)
+        concepto, pesos = self._validar_gasto(grupo, concepto, importe, pagador_id,
+                                              participantes, pesos)
         gasto = self.grupos.crear_gasto(grupo.id, concepto, importe, pagador_id,
                                         sorted(participantes), usuario.id,
                                         self.reloj().isoformat(), pesos)
@@ -208,6 +224,80 @@ class ServicioGrupos:
         self._anotar(grupo.id, usuario.id, "gasto_eliminado",
                      concepto=gasto.concepto, importe=gasto.importe)
         log.info("Gasto eliminado id=%s del grupo id=%s", gasto.id, grupo.id)
+
+    # --- gastos recurrentes ----------------------------------------------------
+    def crear_recurrente(self, usuario: Usuario, grupo_id: int, concepto: str, importe: int,
+                         pagador_id: int, participantes: list[int],
+                         pesos: dict[int, int] | None, frecuencia: str,
+                         inicio: date) -> GastoRecurrente:
+        """Configura un gasto que se repite cada semana o cada mes desde `inicio`. Los
+        gastos de las fechas que ya han llegado (hoy incluido) se crean en el momento."""
+        grupo = self._grupo_de_miembro(usuario, grupo_id)
+        concepto, pesos = self._validar_gasto(grupo, concepto, importe, pagador_id,
+                                              participantes, pesos)
+        try:
+            frecuencia = Frecuencia(frecuencia)
+        except ValueError:
+            raise DatosInvalidos("La frecuencia debe ser semanal o mensual")
+        hoy = self.reloj().date()
+        if not hoy - MAX_ATRASO_INICIO <= inicio <= hoy + MAX_ADELANTO_INICIO:
+            raise DatosInvalidos(
+                "La primera fecha debe estar entre hace un mes y dentro de un año")
+        if len(self.grupos.listar_recurrentes(grupo.id)) >= MAX_RECURRENTES:
+            raise DatosInvalidos(
+                f"Un grupo no puede tener más de {MAX_RECURRENTES} gastos recurrentes")
+        recurrente = self.grupos.crear_recurrente(
+            grupo.id, concepto, importe, pagador_id, sorted(participantes), pesos, frecuencia,
+            inicio.isoformat(), usuario.id, self.reloj().isoformat())
+        self._anotar(grupo.id, usuario.id, "recurrente_creado", concepto=concepto,
+                     importe=importe, frecuencia=frecuencia.value)
+        log.info("Gasto recurrente creado id=%s en el grupo id=%s", recurrente.id, grupo.id)
+        self._generar_recurrentes(grupo)
+        return recurrente
+
+    def eliminar_recurrente(self, usuario: Usuario, grupo_id: int, recurrente_id: int) -> None:
+        """Deja de repetir el gasto. Los gastos que ya se generaron se quedan."""
+        grupo = self._grupo_de_miembro(usuario, grupo_id)
+        recurrente = self.grupos.obtener_recurrente(recurrente_id)
+        if recurrente is None or recurrente.grupo_id != grupo.id:
+            raise DatosInvalidos("El gasto recurrente no existe en este grupo")
+        # Mismo criterio que para borrar un gasto
+        if usuario.id not in (recurrente.creado_por, grupo.creador_id):
+            log.warning("Borrado de gasto recurrente no permitido id=%s por usuario id=%s",
+                        recurrente_id, usuario.id)
+            raise NoAutorizado(
+                "Solo quien creó el gasto recurrente o creó el grupo puede quitarlo")
+        self.grupos.eliminar_recurrente(recurrente.id)
+        self._anotar(grupo.id, usuario.id, "recurrente_eliminado",
+                     concepto=recurrente.concepto, importe=recurrente.importe)
+        log.info("Gasto recurrente eliminado id=%s del grupo id=%s", recurrente.id, grupo.id)
+
+    def _generar_recurrentes(self, grupo: Grupo) -> None:
+        """Crea los gastos de las fechas que ya han llegado. No hace falta ninguna tarea
+        programada: se llama cada vez que alguien consulta el grupo o sus saldos, así que
+        el grupo siempre está al día cuando se mira, aunque nadie lo haya abierto en semanas."""
+        hoy = self.reloj().date()
+        for recurrente in self.grupos.listar_recurrentes(grupo.id):
+            inicio = date.fromisoformat(recurrente.inicio)
+            for _ in range(MAX_GENERADOS_POR_VEZ):
+                fecha = fecha_de_ocurrencia(inicio, recurrente.frecuencia, recurrente.generados)
+                if fecha > hoy:
+                    break
+                # Primero se reserva la fecha y luego se crea el gasto: si otra petición se
+                # ha adelantado, esta se retira y el gasto no se duplica
+                if not self.grupos.avanzar_recurrente(recurrente.id, recurrente.generados):
+                    break
+                recurrente.generados += 1
+                # A mediodía UTC: cae en ese mismo día en cualquier zona horaria de Europa o América
+                momento = datetime.combine(fecha, time(12), tzinfo=timezone.utc).isoformat()
+                gasto = self.grupos.crear_gasto(
+                    grupo.id, recurrente.concepto, recurrente.importe, recurrente.pagador_id,
+                    recurrente.participantes, recurrente.creado_por, momento, recurrente.pesos,
+                    recurrente_id=recurrente.id)
+                self._anotar(grupo.id, recurrente.creado_por, "gasto_generado",
+                             concepto=recurrente.concepto, importe=recurrente.importe)
+                log.info("Gasto id=%s generado por el recurrente id=%s", gasto.id,
+                         recurrente.id)
 
     # --- pagos entre miembros -------------------------------------------------
     def registrar_liquidacion(self, usuario: Usuario, grupo_id: int, de_id: int, a_id: int,
@@ -235,6 +325,7 @@ class ServicioGrupos:
         grupo = self._grupo_de_miembro(usuario, grupo_id)
         if deudor_id not in grupo.miembros:
             raise DatosInvalidos("Esa persona no es miembro del grupo")
+        self._generar_recurrentes(grupo)  # la deuda tiene que incluir los gastos de hoy
         *_, transferencias = self._saldos(grupo)
         importe = sum(i for de, a, i in transferencias if de == deudor_id and a == usuario.id)
         if importe <= 0:
@@ -265,7 +356,9 @@ class ServicioGrupos:
         grupo = self._grupo_de_miembro(usuario, grupo_id)
         miembros = [u for u in (self.usuarios.repositorio.obtener_por_id(i)
                                 for i in grupo.miembros) if u is not None]
+        self._generar_recurrentes(grupo)
         gastos, liquidaciones, saldos, transferencias = self._saldos(grupo)
         return DetalleGrupo(grupo, miembros, gastos, liquidaciones, saldos, transferencias,
                             self.grupos.listar_actividad(grupo.id, LIMITE_ACTIVIDAD),
-                            self._invitaciones_vigentes(grupo.id))
+                            self._invitaciones_vigentes(grupo.id),
+                            self.grupos.listar_recurrentes(grupo.id))
