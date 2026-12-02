@@ -11,7 +11,7 @@ const ZONAS_CON_TOAST = ["grupos", "grupo", "gasto", "cuenta", "admin"];
 const LISTAS_PRIVADAS = [
   "lista-grupos", "lista-gastos", "lista-saldos", "lista-transferencias",
   "lista-liquidaciones", "lista-miembros", "lista-invitaciones", "lista-actividad",
-  "grupo-chips", "tabla-usuarios-cuerpo",
+  "lista-recurrentes", "grupo-chips", "tabla-usuarios-cuerpo",
 ];
 
 const formatoEuros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
@@ -19,6 +19,21 @@ const euros = (centimos) => formatoEuros.format(centimos / 100);
 const nombreCorto = (usuario) => usuario.email.split("@")[0];
 const fechaCorta = (iso) =>
   new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+
+// Una fecha sin hora ("2026-12-01") se lee como día local: con new Date(texto) se
+// tomaría como medianoche UTC y en América saldría el día anterior
+function fechaDeDia(texto) {
+  const [anio, mes, dia] = texto.split("-").map(Number);
+  return new Date(anio, mes - 1, dia).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+}
+
+function hoyLocal() {
+  const hoy = new Date();
+  const dos = (n) => String(n).padStart(2, "0");
+  return `${hoy.getFullYear()}-${dos(hoy.getMonth() + 1)}-${dos(hoy.getDate())}`;
+}
+
+const CADA = { semanal: "Cada semana", mensual: "Cada mes" };
 
 const fechaYHora = (iso) =>
   new Date(iso).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -314,9 +329,10 @@ export function mostrarGrupo(detalle, idActual) {
     const pagador = porId.get(gasto.pagador_id) ?? { id: gasto.pagador_id, email: "?" };
     const entre = gasto.participantes.length === 1 ? "1 persona" : `${gasto.participantes.length} personas`;
     const conPartes = Object.keys(gasto.pesos ?? {}).length > 0 ? " (por partes)" : "";
+    const automatico = gasto.recurrente_id ? " · automático" : "";
     const item = fila(
       avatar(pagador),
-      textoFila(gasto.concepto, `Pagó ${quien(gasto.pagador_id)} · entre ${entre}${conPartes} · ${fechaCorta(gasto.fecha)}`),
+      textoFila(gasto.concepto, `Pagó ${quien(gasto.pagador_id)} · entre ${entre}${conPartes} · ${fechaCorta(gasto.fecha)}${automatico}`),
       el("span", "fila-importe", euros(gasto.importe)),
     );
     if (gasto.creado_por === idActual || detalle.creador_id === idActual) {
@@ -330,6 +346,28 @@ export function mostrarGrupo(detalle, idActual) {
     gastos.appendChild(item);
   }
   $("vacio-gastos").hidden = detalle.gastos.length > 0;
+
+  // gastos que se repiten
+  const recurrentes = $("lista-recurrentes");
+  recurrentes.replaceChildren();
+  for (const rec of detalle.recurrentes ?? []) {
+    const pagador = porId.get(rec.pagador_id) ?? { id: rec.pagador_id, email: "?" };
+    const item = fila(
+      avatar(pagador),
+      textoFila(rec.concepto, `${CADA[rec.frecuencia] ?? "Se repite"} · pagó ${quien(rec.pagador_id)} · próximo: ${fechaDeDia(rec.proxima)}`),
+      el("span", "fila-importe", euros(rec.importe)),
+    );
+    if (rec.creado_por === idActual || detalle.creador_id === idActual) {
+      const quitar = el("button", "icono", "Dejar de repetir");
+      quitar.type = "button";
+      quitar.dataset.accion = "quitar-recurrente";
+      quitar.dataset.id = String(rec.id);
+      quitar.title = "Los gastos que ya se añadieron se quedan";
+      item.appendChild(quitar);
+    }
+    recurrentes.appendChild(item);
+  }
+  $("bloque-recurrentes").hidden = (detalle.recurrentes ?? []).length === 0;
 
   // saldos
   const saldos = $("lista-saldos");
@@ -418,7 +456,7 @@ export function mostrarGrupo(detalle, idActual) {
   }
   $("vacio-actividad").hidden = (detalle.actividad ?? []).length > 0;
 
-  for (const lista of [gastos, saldos, transferencias, pagos, miembros, invitaciones, actividad]) {
+  for (const lista of [gastos, recurrentes, saldos, transferencias, pagos, miembros, invitaciones, actividad]) {
     escalonar(lista);
   }
   // Las barras se llenan un instante después de pintarse, para que se vea el movimiento
@@ -441,6 +479,9 @@ function describirActividad(entrada, quien) {
     case "gasto_eliminado": return ["×", `${autor} eliminó «${d.concepto}» (${euros(d.importe)})`];
     case "pago_registrado": return ["↔", `${quien(d.de_id)} pagó ${euros(d.importe)} a ${quien(d.a_id)}`];
     case "recordatorio_enviado": return ["!", `${autor} recordó a ${quien(d.deudor_id)} su pago de ${euros(d.importe)}`];
+    case "recurrente_creado": return ["↻", `${autor} programó «${d.concepto}» (${euros(d.importe)}) ${(CADA[d.frecuencia] ?? "").toLowerCase()}`.trimEnd()];
+    case "gasto_generado": return ["↻", `Se añadió «${d.concepto}» (${euros(d.importe)}), que se repite`];
+    case "recurrente_eliminado": return ["×", `${autor} dejó de repetir «${d.concepto}»`];
     default: return ["·", `${autor} hizo un cambio`];
   }
 }
@@ -449,6 +490,9 @@ function describirActividad(entrada, quien) {
 export function abrirDialogoGasto(miembros, idActual) {
   $("gasto-concepto").value = "";
   $("gasto-importe").value = "";
+  $("gasto-frecuencia").value = "";
+  $("gasto-inicio").value = hoyLocal();
+  mostrarRepeticion();
   mostrarMensaje("gasto", "");
 
   const pagador = $("gasto-pagador");
@@ -483,6 +527,14 @@ export function abrirDialogoGasto(miembros, idActual) {
   }
   $("dialogo-gasto").showModal();
   $("gasto-concepto").focus();
+}
+
+// La fecha de la primera vez y la explicación solo se ven si el gasto se repite
+function mostrarRepeticion() {
+  const repite = $("gasto-frecuencia").value !== "";
+  $("bloque-inicio").hidden = !repite;
+  $("nota-repeticion").hidden = !repite;
+  $("gasto-inicio").required = repite;
 }
 
 export function cerrarDialogoGasto() {
@@ -535,8 +587,8 @@ export function enlazar(controlador) {
   const {
     alIniciarSesion, alRegistrar, alCerrarSesion, alReenviarConfirmacion, alNavegar,
     alCrearGrupo, alAbrirGrupo, alAnadirMiembro, alNuevoGasto, alGuardarGasto,
-    alEliminarGasto, alMarcarPagado, alRecordar, alComprobarActivo, alEliminarUsuario,
-    alEliminarMiCuenta,
+    alEliminarGasto, alEliminarRecurrente, alMarcarPagado, alRecordar, alComprobarActivo,
+    alEliminarUsuario, alEliminarMiCuenta,
   } = controlador;
 
   const alEnviar = (idFormulario, accion) =>
@@ -565,6 +617,8 @@ export function enlazar(controlador) {
       pagadorId: Number($("gasto-pagador").value),
       participantes,
       pesos,
+      frecuencia: $("gasto-frecuencia").value,
+      inicio: $("gasto-inicio").value,
     });
   });
 
@@ -590,6 +644,11 @@ export function enlazar(controlador) {
     const boton = evento.target.closest("button[data-accion='borrar-gasto']");
     if (boton && !boton.disabled) alEliminarGasto(Number(boton.dataset.id));
   });
+  $("lista-recurrentes").addEventListener("click", (evento) => {
+    const boton = evento.target.closest("button[data-accion='quitar-recurrente']");
+    if (boton && !boton.disabled) alEliminarRecurrente(Number(boton.dataset.id));
+  });
+  $("gasto-frecuencia").addEventListener("change", () => mostrarRepeticion());
   $("lista-transferencias").addEventListener("click", (evento) => {
     const boton = evento.target.closest("button[data-accion]");
     if (!boton || boton.disabled) return;
