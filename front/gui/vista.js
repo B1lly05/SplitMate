@@ -451,9 +451,11 @@ export function abrirDialogoGasto(miembros, idActual) {
   $("gasto-importe").value = "";
   mostrarMensaje("gasto", "");
 
+  const activos = miembros.filter((miembro) => miembro.estado === "activo");
+
   const pagador = $("gasto-pagador");
   pagador.replaceChildren();
-  for (const miembro of miembros) {
+  for (const miembro of activos) {
     const opcion = el("option", "", miembro.id === idActual ? "Tú" : nombreCorto(miembro));
     opcion.value = String(miembro.id);
     opcion.selected = miembro.id === idActual;
@@ -462,7 +464,7 @@ export function abrirDialogoGasto(miembros, idActual) {
 
   const participantes = $("gasto-participantes");
   participantes.replaceChildren();
-  for (const miembro of miembros) {
+  for (const miembro of activos) {
     const fila = el("div", "participante");
     const etiqueta = el("label", "participante-etiqueta");
     const casilla = el("input");

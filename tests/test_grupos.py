@@ -216,3 +216,86 @@ def test_pagos_invalidos_se_rechazan(pila, de, a, importe):
     g = _grupo_con(pila, "beto")
     with pytest.raises(DatosInvalidos):
         servicio.registrar_liquidacion(gente["ana"], g.id, gente[de].id, gente[a].id, importe)
+
+
+# --- cuentas inactivas en gastos ----------------------------------------------
+def _marcar(servicio, usuario, estado):
+    usuario.estado = estado
+    servicio.usuarios.repositorio.actualizar(usuario)
+
+
+def test_el_gasto_historico_se_conserva_al_eliminar_a_un_miembro(pila):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto")
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.registrar_gasto(gente["ana"], g.id, "Cena", 2000, a, [a, b])
+    _marcar(servicio, gente["beto"], Estado.ELIMINADO)
+
+    d = servicio.detalle(gente["ana"], g.id)
+    assert b in [m.id for m in d.miembros]
+    assert [m.estado for m in d.miembros if m.id == b] == [Estado.ELIMINADO]
+    assert [gasto.concepto for gasto in d.gastos] == ["Cena"]
+    assert d.saldos == {a: 1000, b: -1000}
+
+
+@pytest.mark.parametrize("como", ["pagador", "participante"])
+def test_no_se_puede_registrar_gasto_con_cuenta_eliminada(pila, como):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto")
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.registrar_gasto(gente["ana"], g.id, "Cena", 2000, a, [a, b])
+    _marcar(servicio, gente["beto"], Estado.ELIMINADO)
+    antes = servicio.detalle(gente["ana"], g.id)
+
+    with pytest.raises(DatosInvalidos, match="cuenta activa"):
+        if como == "pagador":
+            servicio.registrar_gasto(gente["ana"], g.id, "Taxi", 1000, b, [a])
+        else:
+            servicio.registrar_gasto(gente["ana"], g.id, "Taxi", 1000, a, [a, b])
+
+    despues = servicio.detalle(gente["ana"], g.id)
+    assert despues.gastos == antes.gastos
+    assert despues.actividad == antes.actividad
+
+
+@pytest.mark.parametrize("como", ["pagador", "participante"])
+def test_no_se_puede_registrar_gasto_con_cuenta_pendiente(pila, como):
+    servicio, gente = pila
+    g = _grupo_con(pila)
+    a = gente["ana"].id
+    dani = gente["dani"]
+    _marcar(servicio, dani, Estado.PENDIENTE)
+    servicio.grupos.anadir_miembro(g.id, dani.id)
+
+    with pytest.raises(DatosInvalidos, match="cuenta activa"):
+        if como == "pagador":
+            servicio.registrar_gasto(gente["ana"], g.id, "Cena", 1000, dani.id, [a])
+        else:
+            servicio.registrar_gasto(gente["ana"], g.id, "Cena", 1000, a, [a, dani.id])
+
+
+@pytest.mark.parametrize("como", ["pagador", "participante"])
+def test_no_se_puede_registrar_gasto_con_cuenta_ausente(pila, como):
+    servicio, gente = pila
+    g = _grupo_con(pila)
+    a = gente["ana"].id
+    ausente = 9999
+    servicio.grupos.anadir_miembro(g.id, ausente)
+
+    with pytest.raises(DatosInvalidos, match="cuenta activa"):
+        if como == "pagador":
+            servicio.registrar_gasto(gente["ana"], g.id, "Cena", 1000, ausente, [a])
+        else:
+            servicio.registrar_gasto(gente["ana"], g.id, "Cena", 1000, a, [a, ausente])
+
+
+def test_solo_las_cuentas_activas_pueden_participar_en_un_gasto_nuevo(pila):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto")
+    a = gente["ana"].id
+    _marcar(servicio, gente["beto"], Estado.ELIMINADO)
+
+    gasto = servicio.registrar_gasto(gente["ana"], g.id, "Taxi", 1000, a, [a])
+    assert gasto.pagador_id == a and gasto.participantes == [a]
+    assert [m.id for m in servicio.detalle(gente["ana"], g.id).miembros] == [
+        a, gente["beto"].id]

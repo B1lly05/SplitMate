@@ -41,7 +41,8 @@ def _detalle_a_json(d: DetalleGrupo) -> dict:
         "id": d.grupo.id,
         "nombre": d.grupo.nombre,
         "creador_id": d.grupo.creador_id,
-        "miembros": [{"id": u.id, "email": u.email} for u in d.miembros],
+        "miembros": [{"id": u.id, "email": u.email, "estado": u.estado.value}
+                     for u in d.miembros],
         "gastos": [
             {"id": g.id, "concepto": g.concepto, "importe": g.importe,
              "pagador_id": g.pagador_id, "participantes": g.participantes,

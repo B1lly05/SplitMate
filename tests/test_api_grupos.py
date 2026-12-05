@@ -8,6 +8,7 @@ from back.datos.sesiones_memoria import RepositorioSesionesMemoria
 from back.externos.correo_simulado import EnviadorSimulado
 from back.logica.auth import ServicioAuth
 from back.logica.grupos import ServicioGrupos
+from back.logica.modelos import Estado
 from back.logica.servicio import ServicioUsuarios
 from back.main import app
 
@@ -116,3 +117,64 @@ def test_el_importe_decimal_no_se_acepta(entorno):
     r = ana.post(f"/grupos/{gid}/gastos",
                  json={"concepto": "Cena", "importe": 12.5, "pagador_id": a, "participantes": [a]})
     assert r.status_code == 422
+
+
+def _grupo_con_dos_personas(entorno):
+    ana, a = _persona(entorno, "ana@ejemplo.com")
+    beto, b = _persona(entorno, "beto@ejemplo.com")
+    gid = ana.post("/grupos", json={"nombre": "Viaje"}).json()["id"]
+    assert ana.post(f"/grupos/{gid}/miembros",
+                    json={"email": "beto@ejemplo.com"}).status_code == 201
+    assert ana.post(f"/grupos/{gid}/gastos", json={
+        "concepto": "Cena", "importe": 2000, "pagador_id": a,
+        "participantes": [a, b]}).status_code == 201
+    return ana, a, beto, b, gid
+
+
+def _eliminar_cuenta(entorno, usuario_id):
+    usuario = entorno.repositorio.obtener_por_id(usuario_id)
+    usuario.estado = Estado.ELIMINADO
+    entorno.repositorio.actualizar(usuario)
+
+
+def test_el_detalle_conserva_al_miembro_eliminado_y_su_estado(entorno):
+    ana, a, _beto, b, gid = _grupo_con_dos_personas(entorno)
+    _eliminar_cuenta(entorno, b)
+
+    d = ana.get(f"/grupos/{gid}").json()
+    assert {m["id"]: m["estado"] for m in d["miembros"]} == {
+        a: "activo", b: "eliminado"}
+    assert [g["concepto"] for g in d["gastos"]] == ["Cena"]
+    assert {s["usuario_id"]: s["saldo"] for s in d["saldos"]} == {a: 1000, b: -1000}
+    assert d["transferencias"] == [{"de_id": b, "a_id": a, "importe": 1000}]
+
+
+@pytest.mark.parametrize("como", ["pagador", "participante"])
+def test_un_gasto_con_cuenta_eliminada_devuelve_400_sin_escribir(entorno, como):
+    ana, a, _beto, b, gid = _grupo_con_dos_personas(entorno)
+    _eliminar_cuenta(entorno, b)
+    antes = ana.get(f"/grupos/{gid}").json()
+
+    datos = {"concepto": "Taxi", "importe": 1000, "pagador_id": a, "participantes": [a]}
+    if como == "pagador":
+        datos["pagador_id"] = b
+    else:
+        datos["participantes"] = [a, b]
+    r = ana.post(f"/grupos/{gid}/gastos", json=datos)
+
+    assert r.status_code == 400 and "cuenta activa" in r.json()["error"]
+    despues = ana.get(f"/grupos/{gid}").json()
+    assert despues["gastos"] == antes["gastos"]
+    assert despues["actividad"] == antes["actividad"]
+
+
+def test_un_gasto_solo_con_cuentas_activas_se_crea(entorno):
+    ana, a, _beto, b, gid = _grupo_con_dos_personas(entorno)
+    _eliminar_cuenta(entorno, b)
+
+    r = ana.post(f"/grupos/{gid}/gastos",
+                 json={"concepto": "Taxi", "importe": 1000, "pagador_id": a,
+                       "participantes": [a]})
+    assert r.status_code == 201
+    d = ana.get(f"/grupos/{gid}").json()
+    assert sorted(g["concepto"] for g in d["gastos"]) == ["Cena", "Taxi"]

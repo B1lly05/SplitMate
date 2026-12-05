@@ -181,6 +181,13 @@ class ServicioGrupos:
             raise DatosInvalidos("Hay participantes repetidos")
         if any(p not in grupo.miembros for p in participantes):
             raise DatosInvalidos("Todos los participantes deben ser miembros del grupo")
+        pagador = self.usuarios.repositorio.obtener_por_id(pagador_id)
+        if pagador is None or pagador.estado != Estado.ACTIVO:
+            raise DatosInvalidos("Quien paga debe tener una cuenta activa")
+        for participante_id in participantes:
+            participante = self.usuarios.repositorio.obtener_por_id(participante_id)
+            if participante is None or participante.estado != Estado.ACTIVO:
+                raise DatosInvalidos("Todos los participantes deben tener una cuenta activa")
         pesos = pesos or {}
         if any(uid not in participantes for uid in pesos):
             raise DatosInvalidos("Solo pueden tener partes quienes participan en el gasto")
