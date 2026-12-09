@@ -209,6 +209,11 @@
             </div>
             <ul id="lista-gastos" class="lista"></ul>
             <p id="vacio-gastos" class="vacio" hidden>Aún no hay gastos. Añade el primero.</p>
+            <div id="bloque-recurrentes" hidden>
+              <h2>Se repiten</h2>
+              <ul id="lista-recurrentes" class="lista"></ul>
+              <p class="nota">Cada uno se añade solo a la lista de gastos cuando llega su fecha.</p>
+            </div>
           </div>
 
           <div data-panel="saldos" hidden>
@@ -302,6 +307,19 @@
       <label>Pagó
         <select id="gasto-pagador"></select>
       </label>
+      <div class="repeticion">
+        <label>Repetir
+          <select id="gasto-frecuencia">
+            <option value="">No, solo esta vez</option>
+            <option value="semanal">Cada semana</option>
+            <option value="mensual">Cada mes</option>
+          </select>
+        </label>
+        <label id="bloque-inicio" hidden>Primera vez
+          <input type="date" id="gasto-inicio">
+        </label>
+      </div>
+      <p id="nota-repeticion" class="nota" hidden>Se añadirá solo en cada fecha, sin tener que volver a escribirlo. Ideal para el alquiler, Internet, la luz o las suscripciones.</p>
       <fieldset>
         <legend>Se reparte entre (y cuántas partes le tocan a cada uno)</legend>
         <div id="gasto-participantes" class="participantes"></div>

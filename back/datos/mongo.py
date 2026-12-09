@@ -8,7 +8,8 @@ from pymongo.errors import DuplicateKeyError
 
 from back.logica.errores import EmailDuplicado
 from back.logica.modelos import (
-    Actividad, Estado, Gasto, Grupo, Invitacion, Liquidacion, Rol, Usuario,
+    Actividad, Estado, Frecuencia, Gasto, GastoRecurrente, Grupo, Invitacion, Liquidacion, Rol,
+    Usuario,
 )
 from back.logica.repositorio import RepositorioUsuarios
 from back.logica.repositorio_grupos import RepositorioGrupos
@@ -161,6 +162,7 @@ class RepositorioGruposMongo(RepositorioGrupos):
         self._liquidaciones = base["liquidaciones"]
         self._actividad = base["actividad"]
         self._invitaciones = base["invitaciones"]
+        self._recurrentes = base["gastos_recurrentes"]
         self._contadores = base["contadores"]
         self._actividad.create_index("grupo_id")
         self._invitaciones.create_index("grupo_id")
@@ -168,6 +170,7 @@ class RepositorioGruposMongo(RepositorioGrupos):
         self._grupos.create_index("miembros")
         self._gastos.create_index("grupo_id")
         self._liquidaciones.create_index("grupo_id")
+        self._recurrentes.create_index("grupo_id")
 
     def _siguiente(self, nombre: str) -> int:
         doc = self._contadores.find_one_and_update(
@@ -190,7 +193,8 @@ class RepositorioGruposMongo(RepositorioGrupos):
                      doc["pagador_id"], list(doc["participantes"]), doc["creado_por"],
                      doc["fecha"],
                      # MongoDB solo admite claves de texto: se vuelven a convertir a enteros
-                     {int(k): v for k, v in doc.get("pesos", {}).items()})
+                     {int(k): v for k, v in doc.get("pesos", {}).items()},
+                     doc.get("recurrente_id"))
 
     @staticmethod
     def _a_liquidacion(doc) -> Liquidacion:
@@ -213,11 +217,13 @@ class RepositorioGruposMongo(RepositorioGrupos):
         self._grupos.update_one({"_id": grupo_id}, {"$addToSet": {"miembros": usuario_id}})
 
     def crear_gasto(self, grupo_id, concepto, importe, pagador_id, participantes,
-                    creado_por, fecha, pesos=None):
+                    creado_por, fecha, pesos=None, recurrente_id=None):
         doc = {"_id": self._siguiente("gastos"), "grupo_id": grupo_id, "concepto": concepto,
                "importe": importe, "pagador_id": pagador_id,
                "participantes": list(participantes), "creado_por": creado_por, "fecha": fecha,
                "pesos": {str(k): v for k, v in (pesos or {}).items()}}
+        if recurrente_id is not None:
+            doc["recurrente_id"] = recurrente_id
         self._gastos.insert_one(doc)
         return self._a_gasto(doc)
 
@@ -271,6 +277,43 @@ class RepositorioGruposMongo(RepositorioGrupos):
 
     def eliminar_invitacion(self, id):
         self._invitaciones.delete_one({"_id": id})
+
+    @staticmethod
+    def _a_recurrente(doc) -> Optional[GastoRecurrente]:
+        if doc is None:
+            return None
+        return GastoRecurrente(doc["_id"], doc["grupo_id"], doc["concepto"], doc["importe"],
+                               doc["pagador_id"], list(doc["participantes"]),
+                               {int(k): v for k, v in doc.get("pesos", {}).items()},
+                               Frecuencia(doc["frecuencia"]), doc["inicio"], doc["generados"],
+                               doc["creado_por"], doc["creado_en"])
+
+    def crear_recurrente(self, grupo_id, concepto, importe, pagador_id, participantes, pesos,
+                         frecuencia, inicio, creado_por, creado_en):
+        doc = {"_id": self._siguiente("gastos_recurrentes"), "grupo_id": grupo_id,
+               "concepto": concepto, "importe": importe, "pagador_id": pagador_id,
+               "participantes": list(participantes),
+               "pesos": {str(k): v for k, v in pesos.items()},
+               "frecuencia": Frecuencia(frecuencia).value, "inicio": inicio, "generados": 0,
+               "creado_por": creado_por, "creado_en": creado_en}
+        self._recurrentes.insert_one(doc)
+        return self._a_recurrente(doc)
+
+    def obtener_recurrente(self, id):
+        return self._a_recurrente(self._recurrentes.find_one({"_id": id}))
+
+    def listar_recurrentes(self, grupo_id):
+        return [self._a_recurrente(d)
+                for d in self._recurrentes.find({"grupo_id": grupo_id}).sort("_id", 1)]
+
+    def eliminar_recurrente(self, id):
+        self._recurrentes.delete_one({"_id": id})
+
+    def avanzar_recurrente(self, id, generados):
+        # Operación atómica de MongoDB: solo avanza si nadie lo ha hecho antes
+        resultado = self._recurrentes.update_one({"_id": id, "generados": generados},
+                                                 {"$inc": {"generados": 1}})
+        return resultado.modified_count == 1
 
 
 def crear_repositorios_mongo(uri: str, nombre_db: str):

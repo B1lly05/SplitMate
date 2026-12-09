@@ -73,6 +73,7 @@ Cada requisito, con los pasos para probarlo en la URL pública y su evidencia, e
 - Un administrador puede eliminar a cualquier usuario y un usuario normal solo su propia cuenta. Una cuenta eliminada no puede volver a entrar.
 - **Grupos de gasto compartido:** cualquier usuario crea grupos y añade a otros usuarios activos por su email. Solo los miembros ven y modifican un grupo (comprobado en el servidor).
 - **Gastos y saldos:** se registra quién pagó, cuánto y entre quiénes se reparte a partes iguales. La aplicación calcula el balance de cada persona y propone el mínimo de pagos para saldar cuentas. Los pagos realizados se registran y actualizan los saldos. Los importes se guardan en céntimos enteros para evitar errores de redondeo. Cada persona puede tener más de una parte (por ejemplo, un adulto 2 y un niño 1) y los céntimos sobrantes se reparten sin perder ninguno.
+- **Gastos recurrentes:** al añadir un gasto se puede elegir que se repita cada semana o cada mes (alquiler, Internet, luz, suscripciones…) y desde qué fecha. La aplicación lo añade sola a la lista de gastos en cada fecha, con el mismo pagador y el mismo reparto, sin tener que escribirlo otra vez. En un mes sin ese día (un 31 en febrero) se usa el último día del mes. Quien lo creó o quien creó el grupo puede dejar de repetirlo; los gastos ya añadidos se quedan.
 - **Línea de actividad** del grupo: quién creó, añadió, borró o pagó qué, y cuándo.
 - **Recordatorios por correo** a quien debe dinero (máximo uno al día por persona y solo lo puede enviar quien cobra).
 - **Invitaciones por correo** a quien aún no tiene cuenta: al registrarse con ese mismo email, el grupo aparece automáticamente (caduca a los 14 días).
@@ -155,7 +156,8 @@ GitHub Flow: una rama por cambio, pruebas en local, pull request a `main` y CI e
 - Los registros guardan el email en los inicios de sesión fallidos.
 - `mongomock` no es idéntico a un MongoDB real.
 - No se ha implementado comunicación por WebSocket (`api-ws`): la especificación solo exige una API.
-- Los gastos no se pueden editar (solo borrar y volver a crear) y el reparto es siempre por partes enteras.
+- Los gastos no se pueden editar (solo borrar y volver a crear) y el reparto es siempre por partes enteras. Lo mismo vale para los gastos recurrentes: para cambiar uno hay que dejar de repetirlo y crearlo de nuevo.
+- Los gastos recurrentes no usan una tarea programada: se generan cuando alguien abre el grupo (o envía un recordatorio), así que siempre están al día al mirarlos. El día se cuenta en UTC, de modo que en España el gasto de un día aparece a partir de la 1:00 (2:00 en verano). Si un grupo lleva mucho tiempo sin abrirse, se ponen al día como mucho 60 gastos por consulta.
 - Los correos de invitación y de recordatorio salen de la cuenta gratuita de Brevo (300 al día) y se limitan a 10 invitaciones pendientes por grupo y un recordatorio diario por persona, pero no hay un límite global por usuario.
 - Una cuenta eliminada sigue figurando en los grupos donde estaba, para que los saldos sigan cuadrando.
 - Para añadir a alguien a un grupo basta su email: cualquier usuario con sesión puede comprobar si un correo está registrado.

@@ -1,6 +1,9 @@
+from dataclasses import replace
 from typing import Optional
 
-from back.logica.modelos import Actividad, Gasto, Grupo, Invitacion, Liquidacion
+from back.logica.modelos import (
+    Actividad, Gasto, GastoRecurrente, Grupo, Invitacion, Liquidacion,
+)
 from back.logica.repositorio_grupos import RepositorioGrupos
 
 
@@ -11,8 +14,9 @@ class RepositorioGruposMemoria(RepositorioGrupos):
         self._liquidaciones: dict[int, Liquidacion] = {}
         self._actividad: list[Actividad] = []
         self._invitaciones: dict[int, Invitacion] = {}
+        self._recurrentes: dict[int, GastoRecurrente] = {}
         self._ids = {"grupos": 0, "gastos": 0, "liquidaciones": 0, "actividad": 0,
-                     "invitaciones": 0}
+                     "invitaciones": 0, "recurrentes": 0}
 
     def _siguiente(self, tipo: str) -> int:
         self._ids[tipo] += 1
@@ -35,9 +39,10 @@ class RepositorioGruposMemoria(RepositorioGrupos):
             grupo.miembros.append(usuario_id)
 
     def crear_gasto(self, grupo_id, concepto, importe, pagador_id, participantes,
-                    creado_por, fecha, pesos=None):
+                    creado_por, fecha, pesos=None, recurrente_id=None):
         gasto = Gasto(self._siguiente("gastos"), grupo_id, concepto, importe, pagador_id,
-                      list(participantes), creado_por, fecha, dict(pesos or {}))
+                      list(participantes), creado_por, fecha, dict(pesos or {}),
+                      recurrente_id)
         self._gastos[gasto.id] = gasto
         return gasto
 
@@ -83,3 +88,30 @@ class RepositorioGruposMemoria(RepositorioGrupos):
 
     def eliminar_invitacion(self, id):
         self._invitaciones.pop(id, None)
+
+    # Los recurrentes se devuelven como copias, igual que haría una base de datos: así el
+    # contador `generados` solo cambia a través de avanzar_recurrente
+    def crear_recurrente(self, grupo_id, concepto, importe, pagador_id, participantes, pesos,
+                         frecuencia, inicio, creado_por, creado_en):
+        recurrente = GastoRecurrente(self._siguiente("recurrentes"), grupo_id, concepto,
+                                     importe, pagador_id, list(participantes), dict(pesos),
+                                     frecuencia, inicio, 0, creado_por, creado_en)
+        self._recurrentes[recurrente.id] = recurrente
+        return replace(recurrente)
+
+    def obtener_recurrente(self, id) -> Optional[GastoRecurrente]:
+        recurrente = self._recurrentes.get(id)
+        return replace(recurrente) if recurrente else None
+
+    def listar_recurrentes(self, grupo_id):
+        return [replace(r) for r in self._recurrentes.values() if r.grupo_id == grupo_id]
+
+    def eliminar_recurrente(self, id):
+        self._recurrentes.pop(id, None)
+
+    def avanzar_recurrente(self, id, generados):
+        recurrente = self._recurrentes.get(id)
+        if recurrente is None or recurrente.generados != generados:
+            return False
+        recurrente.generados += 1
+        return True

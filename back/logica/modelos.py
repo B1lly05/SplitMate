@@ -43,6 +43,31 @@ class Gasto:
     fecha: str  # ISO 8601
     # Partes de cada participante (p. ej. adulto 2, niño 1). Si falta alguien, cuenta 1.
     pesos: dict[int, int] = field(default_factory=dict)
+    # Gasto recurrente que lo generó automáticamente, o None si se registró a mano
+    recurrente_id: Optional[int] = None
+
+
+class Frecuencia(str, Enum):
+    SEMANAL = "semanal"
+    MENSUAL = "mensual"
+
+
+@dataclass
+class GastoRecurrente:
+    """Plantilla de un gasto que se repite (alquiler, Internet, suscripciones...).
+    Cada vez que llega una fecha, la aplicación crea un Gasto normal a partir de ella."""
+    id: int
+    grupo_id: int
+    concepto: str
+    importe: int  # en céntimos
+    pagador_id: int
+    participantes: list[int]
+    pesos: dict[int, int]
+    frecuencia: Frecuencia
+    inicio: str      # fecha (AAAA-MM-DD) de la primera vez
+    generados: int   # cuántas veces se ha generado ya: la siguiente fecha sale de aquí
+    creado_por: int
+    creado_en: str   # ISO 8601
 
 
 @dataclass

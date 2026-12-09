@@ -81,6 +81,12 @@ export const crearGasto = (id, gasto) => peticion("POST", `/grupos/${id}/gastos`
 export const eliminarGasto = (id, gastoId) =>
   peticion("DELETE", `/grupos/${id}/gastos/${gastoId}`);
 
+export const crearRecurrente = (id, recurrente) =>
+  peticion("POST", `/grupos/${id}/recurrentes`, recurrente);
+
+export const eliminarRecurrente = (id, recurrenteId) =>
+  peticion("DELETE", `/grupos/${id}/recurrentes/${recurrenteId}`);
+
 export const crearLiquidacion = (id, pago) =>
   peticion("POST", `/grupos/${id}/liquidaciones`, pago);
 

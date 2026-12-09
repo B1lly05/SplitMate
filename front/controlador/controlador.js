@@ -159,19 +159,31 @@ function alNuevoGasto() {
   vista.abrirDialogoGasto(grupoActual.miembros, usuarioActual.id);
 }
 
-async function alGuardarGasto({ concepto, importe, pagadorId, participantes, pesos }) {
+const AVISO_RECURRENTE = {
+  semanal: "Gasto guardado. Se añadirá solo cada semana.",
+  mensual: "Gasto guardado. Se añadirá solo cada mes.",
+};
+
+async function alGuardarGasto({ concepto, importe, pagadorId, participantes, pesos, frecuencia, inicio }) {
   const centimos = eurosACentimos(importe);
   if (centimos === null) {
     vista.mostrarMensaje("gasto", "Escribe un importe válido, por ejemplo 12,50.");
     return;
   }
+  if (frecuencia && !inicio) {
+    vista.mostrarMensaje("gasto", "Elige la fecha de la primera vez.");
+    return;
+  }
   vista.ocupado(true);
   try {
-    await api.crearGasto(grupoActual.id, {
-      concepto, importe: centimos, pagador_id: pagadorId, participantes, pesos,
-    });
+    const gasto = { concepto, importe: centimos, pagador_id: pagadorId, participantes, pesos };
+    if (frecuencia) {
+      await api.crearRecurrente(grupoActual.id, { ...gasto, frecuencia, inicio });
+    } else {
+      await api.crearGasto(grupoActual.id, gasto);
+    }
     vista.cerrarDialogoGasto();
-    await abrirGrupo(grupoActual.id, "Gasto añadido.");
+    await abrirGrupo(grupoActual.id, frecuencia ? AVISO_RECURRENTE[frecuencia] : "Gasto añadido.");
   } catch (error) {
     vista.mostrarMensaje("gasto", error.message); // el error se ve dentro de la ventana
   } finally {
@@ -183,6 +195,12 @@ const alEliminarGasto = (gastoId) => conOcupado("grupo", async () => {
   if (!vista.confirmar("¿Eliminar este gasto? Los saldos se recalcularán.")) return;
   await api.eliminarGasto(grupoActual.id, gastoId);
   await abrirGrupo(grupoActual.id, "Gasto eliminado.");
+});
+
+const alEliminarRecurrente = (recurrenteId) => conOcupado("grupo", async () => {
+  if (!vista.confirmar("¿Dejar de repetir este gasto? Los gastos que ya se añadieron se quedan.")) return;
+  await api.eliminarRecurrente(grupoActual.id, recurrenteId);
+  await abrirGrupo(grupoActual.id, "Ese gasto ya no se repetirá.");
 });
 
 const alMarcarPagado = (deId, aId, importe) => conOcupado("grupo", async () => {
@@ -253,8 +271,8 @@ async function iniciar() {
   vista.enlazar({
     alIniciarSesion, alRegistrar, alCerrarSesion, alReenviarConfirmacion, alNavegar,
     alCrearGrupo, alAbrirGrupo, alAnadirMiembro, alNuevoGasto, alGuardarGasto,
-    alEliminarGasto, alMarcarPagado, alRecordar, alComprobarActivo, alEliminarUsuario,
-    alEliminarMiCuenta,
+    alEliminarGasto, alEliminarRecurrente, alMarcarPagado, alRecordar, alComprobarActivo,
+    alEliminarUsuario, alEliminarMiCuenta,
   });
   const aviso = tokenConfirmacion !== null ? await confirmarCuenta(tokenConfirmacion) : null;
   try {

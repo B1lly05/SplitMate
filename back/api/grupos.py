@@ -1,11 +1,14 @@
 """Endpoints de grupos, gastos y pagos. La API solo traduce HTTP: las reglas y los
 permisos están en la capa de lógica."""
+from datetime import date
+
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
 from back.api.dependencias import get_grupos, usuario_de_sesion
 from back.logica.grupos import DetalleGrupo, ServicioGrupos
 from back.logica.modelos import Usuario
+from back.logica.recurrencia import proxima_fecha
 
 router = APIRouter(prefix="/grupos", tags=["grupos"])
 
@@ -24,6 +27,11 @@ class GastoEntrada(BaseModel):
     pagador_id: int
     participantes: list[int]
     pesos: dict[int, int] | None = None   # partes por persona; si falta, 1
+
+
+class RecurrenteEntrada(GastoEntrada):
+    frecuencia: str         # "semanal" o "mensual"
+    inicio: date            # AAAA-MM-DD: fecha de la primera vez
 
 
 class RecordatorioEntrada(BaseModel):
@@ -46,8 +54,16 @@ def _detalle_a_json(d: DetalleGrupo) -> dict:
         "gastos": [
             {"id": g.id, "concepto": g.concepto, "importe": g.importe,
              "pagador_id": g.pagador_id, "participantes": g.participantes,
-             "pesos": g.pesos, "creado_por": g.creado_por, "fecha": g.fecha}
+             "pesos": g.pesos, "creado_por": g.creado_por, "fecha": g.fecha,
+             "recurrente_id": g.recurrente_id}
             for g in d.gastos
+        ],
+        "recurrentes": [
+            {"id": r.id, "concepto": r.concepto, "importe": r.importe,
+             "pagador_id": r.pagador_id, "participantes": r.participantes, "pesos": r.pesos,
+             "frecuencia": r.frecuencia.value, "inicio": r.inicio,
+             "proxima": proxima_fecha(r).isoformat(), "creado_por": r.creado_por}
+            for r in d.recurrentes
         ],
         "liquidaciones": [
             {"id": p.id, "de_id": p.de_id, "a_id": p.a_id, "importe": p.importe,
@@ -111,6 +127,24 @@ def eliminar_gasto(grupo_id: int, gasto_id: int,
                    usuario: Usuario = Depends(usuario_de_sesion),
                    servicio: ServicioGrupos = Depends(get_grupos)):
     servicio.eliminar_gasto(usuario, grupo_id, gasto_id)
+    return Response(status_code=204)
+
+
+@router.post("/{grupo_id}/recurrentes", status_code=201)
+def crear_recurrente(grupo_id: int, datos: RecurrenteEntrada,
+                     usuario: Usuario = Depends(usuario_de_sesion),
+                     servicio: ServicioGrupos = Depends(get_grupos)):
+    recurrente = servicio.crear_recurrente(usuario, grupo_id, datos.concepto, datos.importe,
+                                           datos.pagador_id, datos.participantes, datos.pesos,
+                                           datos.frecuencia, datos.inicio)
+    return {"id": recurrente.id}
+
+
+@router.delete("/{grupo_id}/recurrentes/{recurrente_id}", status_code=204)
+def eliminar_recurrente(grupo_id: int, recurrente_id: int,
+                        usuario: Usuario = Depends(usuario_de_sesion),
+                        servicio: ServicioGrupos = Depends(get_grupos)):
+    servicio.eliminar_recurrente(usuario, grupo_id, recurrente_id)
     return Response(status_code=204)
 
 
