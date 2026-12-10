@@ -2,9 +2,10 @@
 // No conoce la interfaz ni toca la pantalla.
 
 export class ErrorApi extends Error {
-  constructor(mensaje, estado) {
+  constructor(mensaje, estado, datos = null) {
     super(mensaje);
     this.estado = estado;
+    this.datos = datos;
   }
 }
 
@@ -40,7 +41,7 @@ async function peticion(metodo, ruta, cuerpo) {
     // respuesta sin cuerpo JSON
   }
   if (!respuesta.ok) {
-    throw new ErrorApi(mensajeDeError(datos, respuesta.status), respuesta.status);
+    throw new ErrorApi(mensajeDeError(datos, respuesta.status), respuesta.status, datos);
   }
   return datos;
 }
@@ -78,8 +79,9 @@ export const anadirMiembro = (id, email) =>
 
 export const crearGasto = (id, gasto) => peticion("POST", `/grupos/${id}/gastos`, gasto);
 
-export const eliminarGasto = (id, gastoId) =>
-  peticion("DELETE", `/grupos/${id}/gastos/${gastoId}`);
+export const eliminarGasto = (id, gastoId, confirmacion) =>
+  peticion("DELETE", `/grupos/${id}/gastos/${gastoId}`,
+    confirmacion === undefined ? undefined : { confirmacion });
 
 export const crearLiquidacion = (id, pago) =>
   peticion("POST", `/grupos/${id}/liquidaciones`, pago);

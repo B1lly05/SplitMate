@@ -1,3 +1,4 @@
+from threading import RLock
 from typing import Optional
 
 from back.logica.modelos import Actividad, Gasto, Grupo, Invitacion, Liquidacion
@@ -6,6 +7,7 @@ from back.logica.repositorio_grupos import RepositorioGrupos
 
 class RepositorioGruposMemoria(RepositorioGrupos):
     def __init__(self):
+        self._operacion = RLock()
         self._grupos: dict[int, Grupo] = {}
         self._gastos: dict[int, Gasto] = {}
         self._liquidaciones: dict[int, Liquidacion] = {}
@@ -13,6 +15,10 @@ class RepositorioGruposMemoria(RepositorioGrupos):
         self._invitaciones: dict[int, Invitacion] = {}
         self._ids = {"grupos": 0, "gastos": 0, "liquidaciones": 0, "actividad": 0,
                      "invitaciones": 0}
+
+    def ejecutar_en_grupo(self, grupo_id, operacion):
+        with self._operacion:
+            return operacion()
 
     def _siguiente(self, tipo: str) -> int:
         self._ids[tipo] += 1

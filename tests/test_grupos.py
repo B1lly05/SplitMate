@@ -1,13 +1,15 @@
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
-import mongomock
 import pytest
 
 from back.datos.grupos_memoria import RepositorioGruposMemoria
 from back.datos.memoria import RepositorioMemoria
 from back.datos.mongo import RepositorioGruposMongo, RepositorioUsuariosMongo
 from back.logica.errores import (
-    DatosInvalidos, GrupoNoEncontrado, NoAutorizado, UsuarioNoEncontrado, YaEsMiembro,
+    BorradoRequiereConfirmacion, DatosInvalidos, GrupoNoEncontrado, NoAutorizado,
+    UsuarioNoEncontrado, YaEsMiembro,
 )
 from back.externos.correo_simulado import EnviadorSimulado
 from back.logica.grupos import MAX_MIEMBROS, ServicioGrupos
@@ -16,14 +18,14 @@ from back.logica.servicio import ServicioUsuarios
 
 
 @pytest.fixture(params=["memoria", "mongo"])
-def pila(request):
+def pila(request, mongo_grupos):
     if request.param == "memoria":
         usuarios = ServicioUsuarios(RepositorioMemoria(), True)
         repo = RepositorioGruposMemoria()
     else:
-        base = mongomock.MongoClient()["pruebas"]
+        base, iniciar_sesion = mongo_grupos
         usuarios = ServicioUsuarios(RepositorioUsuariosMongo(base), True)
-        repo = RepositorioGruposMongo(base)
+        repo = RepositorioGruposMongo(base, iniciar_sesion=iniciar_sesion)
     servicio = ServicioGrupos(repo, usuarios, EnviadorSimulado(), "https://splitmate.ejemplo.com",
                               reloj=lambda: datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc))
     gente = {n: usuarios.registrar(f"{n}@ejemplo.com", "clave-segura-1")
@@ -191,6 +193,196 @@ def test_no_se_puede_borrar_un_gasto_de_otro_grupo(pila):
 
 
 # --- pagos ----------------------------------------------------------------------
+def test_eliminar_gasto_pagado_requiere_confirmacion(pila):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto")
+    a, b = gente["ana"].id, gente["beto"].id
+    gasto = servicio.registrar_gasto(gente["ana"], g.id, "Cena", 2000, a, [a, b])
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, 0, tzinfo=timezone.utc)
+    pago = servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 1000)
+    antes = servicio.detalle(gente["ana"], g.id)
+    assert antes.saldos == {a: 0, b: 0}
+
+    with pytest.raises(BorradoRequiereConfirmacion) as conflicto:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+
+    assert servicio.detalle(gente["ana"], g.id) == antes
+    assert conflicto.value.saldos == {a: -1000, b: 1000}
+    servicio.eliminar_gasto(gente["ana"], g.id, gasto.id,
+                           confirmacion=conflicto.value.confirmacion)
+    despues = servicio.detalle(gente["ana"], g.id)
+    assert despues.gastos == [] and despues.liquidaciones == [pago]
+    assert despues.saldos == {a: -1000, b: 1000}
+    assert despues.transferencias == [(a, b, 1000)]
+    assert len(despues.actividad) == len(antes.actividad) + 1
+    assert despues.actividad[0].tipo == "gasto_eliminado"
+    assert despues.actividad[0].usuario_id == a
+
+
+def _gasto_para_borrado(pila, *, pagador_participa=True):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto", "carla", "dani")
+    a, b = gente["ana"].id, gente["beto"].id
+    gasto = servicio.registrar_gasto(gente["ana"], g.id, "Cena", 2000, a,
+                                     [a, b] if pagador_participa else [b])
+    return servicio, gente, g, gasto
+
+
+def test_borrado_sin_pagos_conserva_el_flujo_habitual(pila):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    antes = servicio.detalle(gente["ana"], g.id)
+    servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    despues = servicio.detalle(gente["ana"], g.id)
+    assert despues.gastos == [] and despues.liquidaciones == []
+    assert all(s == 0 for s in despues.saldos.values())
+    assert len(despues.actividad) == len(antes.actividad) + 1
+
+
+def test_el_pagador_cuenta_aunque_no_participe_en_el_reparto(pila):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila, pagador_participa=False)
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, gente["beto"].id, gente["ana"].id, 2000)
+    with pytest.raises(BorradoRequiereConfirmacion) as error:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    assert error.value.saldos[gente["ana"].id] == -2000
+
+
+@pytest.mark.parametrize("fecha,conflicto", [
+    ("2026-11-16T12:30:00+01:00", False),  # 11:30 UTC, anterior
+    ("2026-11-16T13:00:00+01:00", False),  # mismo instante
+    ("2026-11-16T11:30:00-01:00", True),   # 12:30 UTC, posterior
+])
+def test_los_pagos_se_comparan_por_fecha_y_no_por_id_o_texto(pila, fecha, conflicto):
+    servicio, gente = pila
+    g = _grupo_con(pila, "beto")
+    a, b = gente["ana"].id, gente["beto"].id
+    # Las secuencias de pagos y gastos son independientes. Este pago tiene id menor.
+    pago = servicio.grupos.crear_liquidacion(g.id, b, a, 500, fecha)
+    servicio.registrar_gasto(gente["ana"], g.id, "Otro", 1000, a, [a, b])
+    gasto = servicio.registrar_gasto(gente["ana"], g.id, "Cena", 2000, a, [a, b])
+    assert pago.id < gasto.id
+    if conflicto:
+        with pytest.raises(BorradoRequiereConfirmacion):
+            servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    else:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+        assert servicio.grupos.obtener_gasto(gasto.id) is None
+    assert servicio.grupos.listar_liquidaciones(g.id) == [pago]
+
+
+@pytest.mark.parametrize("otro_grupo", [False, True])
+def test_los_pagos_no_relacionados_no_impiden_borrar(pila, otro_grupo):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    if otro_grupo:
+        otro = _grupo_con(pila, "beto")
+        gid, de, a = otro.id, gente["beto"].id, gente["ana"].id
+    else:
+        gid, de, a = g.id, gente["dani"].id, gente["carla"].id
+    pago = servicio.grupos.crear_liquidacion(gid, de, a, 500, "2026-11-16T13:00:00+00:00")
+    servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    assert servicio.grupos.obtener_gasto(gasto.id) is None
+    assert servicio.grupos.listar_liquidaciones(gid) == [pago]
+
+
+def test_los_permisos_se_comprueban_antes_de_mostrar_los_saldos(pila):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 1000)
+    with pytest.raises(BorradoRequiereConfirmacion) as error:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    antes = servicio.detalle(gente["ana"], g.id)
+    with pytest.raises(NoAutorizado):
+        servicio.eliminar_gasto(gente["beto"], g.id, gasto.id, error.value.confirmacion)
+    # Pertenecer a otro grupo no permite usar la confirmación fuera del original.
+    otro = servicio.crear_grupo(gente["ana"], "Otro")
+    with pytest.raises(DatosInvalidos):
+        servicio.eliminar_gasto(gente["ana"], otro.id, gasto.id, error.value.confirmacion)
+    assert servicio.detalle(gente["ana"], g.id) == antes
+
+
+def test_una_confirmacion_obsoleta_exige_revisar_los_nuevos_saldos(pila):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 400)
+    with pytest.raises(BorradoRequiereConfirmacion) as primero:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    assert primero.value.saldos[a] == -400
+    servicio.reloj = lambda: datetime(2026, 11, 16, 14, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 600)
+    antes = servicio.detalle(gente["ana"], g.id)
+    with pytest.raises(BorradoRequiereConfirmacion) as segundo:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id, primero.value.confirmacion)
+    assert servicio.detalle(gente["ana"], g.id) == antes
+    assert segundo.value.confirmacion != primero.value.confirmacion
+    assert segundo.value.saldos[a] == -1000
+    servicio.eliminar_gasto(gente["ana"], g.id, gasto.id, segundo.value.confirmacion)
+    assert servicio.detalle(gente["ana"], g.id).saldos[a] == -1000
+
+
+def test_otro_gasto_invalida_la_confirmacion_aunque_no_cambie_el_total(pila):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 1000)
+    with pytest.raises(BorradoRequiereConfirmacion) as primero:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    servicio.registrar_gasto(gente["ana"], g.id, "Personal", 500, a, [a])
+    with pytest.raises(BorradoRequiereConfirmacion) as segundo:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id, primero.value.confirmacion)
+    assert segundo.value.saldos == primero.value.saldos
+    assert segundo.value.confirmacion != primero.value.confirmacion
+
+
+def test_un_pago_concurrente_no_entra_entre_la_confirmacion_y_el_borrado(pila, mongo_grupos):
+    servicio, gente, g, gasto = _gasto_para_borrado(pila)
+    a, b = gente["ana"].id, gente["beto"].id
+    servicio.reloj = lambda: datetime(2026, 11, 16, 13, tzinfo=timezone.utc)
+    servicio.registrar_liquidacion(gente["beto"], g.id, b, a, 400)
+    with pytest.raises(BorradoRequiereConfirmacion) as aviso:
+        servicio.eliminar_gasto(gente["ana"], g.id, gasto.id)
+    repo = servicio.grupos
+    if isinstance(repo, RepositorioGruposMongo):
+        base, iniciar_sesion = mongo_grupos
+        repo = RepositorioGruposMongo(base, iniciar_sesion=iniciar_sesion)
+    otro = ServicioGrupos(repo, servicio.usuarios, EnviadorSimulado(), "https://example.test",
+                           reloj=lambda: datetime(2026, 11, 16, 14, tzinfo=timezone.utc))
+    snapshot_leido, pago_iniciado, continuar = Event(), Event(), Event()
+    saldos_original = servicio._saldos
+
+    def saldos_con_pausa(grupo):
+        snapshot = saldos_original(grupo)
+        snapshot_leido.set()
+        assert continuar.wait(10), "El test debe liberar el borrado"
+        return snapshot
+
+    servicio._saldos = saldos_con_pausa
+
+    def pagar():
+        pago_iniciado.set()
+        with pytest.raises(DatosInvalidos, match="no debe nada"):
+            otro.registrar_liquidacion(gente["beto"], g.id, b, a, 600)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as hilos:
+            borrado = hilos.submit(servicio.eliminar_gasto, gente["ana"], g.id, gasto.id,
+                                    aviso.value.confirmacion)
+            try:
+                assert snapshot_leido.wait(10)
+                pago = hilos.submit(pagar)
+                assert pago_iniciado.wait(10)
+            finally:
+                continuar.set()
+            borrado.result(timeout=15)
+            pago.result(timeout=15)
+    finally:
+        servicio._saldos = saldos_original
+    detalle = servicio.detalle(gente["ana"], g.id)
+    assert detalle.gastos == [] and len(detalle.liquidaciones) == 1
+    assert detalle.saldos[a] == -400 and detalle.saldos[b] == 400
+
+
 def test_un_pago_salda_la_deuda(pila):
     servicio, gente = pila
     g = _grupo_con(pila, "beto")

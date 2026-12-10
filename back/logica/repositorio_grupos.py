@@ -1,10 +1,16 @@
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from back.logica.modelos import Actividad, Gasto, Grupo, Invitacion, Liquidacion
 
+T = TypeVar("T")
+
 
 class RepositorioGrupos(ABC):
+    @abstractmethod
+    def ejecutar_en_grupo(self, grupo_id: int, operacion: Callable[[], T]) -> T:
+        """Serializa los cambios económicos del grupo, incluida su comprobación."""
+
     @abstractmethod
     def crear_grupo(self, nombre: str, creador_id: int) -> Grupo: ...
 

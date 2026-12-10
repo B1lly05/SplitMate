@@ -13,5 +13,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: pip install -r requirements.txt
       - run: pytest
+      - name: Iniciar replica set de MongoDB para las pruebas
+        run: |
+          docker run -d --name splitmate-mongo -p 127.0.0.1:27018:27017 mongo:8.0.4 --replSet splitmate_test --bind_ip_all
+          for intento in $(seq 1 30); do
+            if docker exec splitmate-mongo mongosh --quiet --eval 'db.adminCommand({ping: 1})' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec splitmate-mongo mongosh --quiet --eval 'rs.initiate({_id: "splitmate_test", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for intento in $(seq 1 30); do
+            if docker exec splitmate-mongo mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Ejecutar pruebas con MongoDB real
+        run: pytest
+        env:
+          SPLITMATE_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?replicaSet=splitmate_test

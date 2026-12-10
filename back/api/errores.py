@@ -6,7 +6,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as HTTPExceptionStarlette
 
 from back.logica.errores import (
-    CredencialesInvalidas, CuentaNoDisponible, DatosInvalidos, EmailDuplicado, ErrorDeNegocio,
+    BorradoRequiereConfirmacion, CredencialesInvalidas, CuentaNoDisponible, DatosInvalidos,
+    EmailDuplicado, ErrorDeNegocio,
     CorreoNoEnviado, GrupoNoEncontrado, NoAutenticado, NoAutorizado, TokenInvalido, UsuarioNoEncontrado,
     YaEsMiembro,
 )
@@ -17,7 +18,7 @@ CODIGOS = {
     DatosInvalidos: 400, CredencialesInvalidas: 401, NoAutenticado: 401, NoAutorizado: 403,
     CuentaNoDisponible: 403, UsuarioNoEncontrado: 404, EmailDuplicado: 409,
     TokenInvalido: 400, GrupoNoEncontrado: 404, YaEsMiembro: 409,
-    CorreoNoEnviado: 503,
+    CorreoNoEnviado: 503, BorradoRequiereConfirmacion: 409,
 }
 
 
@@ -28,7 +29,12 @@ def registrar_manejadores(app: FastAPI) -> None:
         # 401 y 403 son los intentos de acceso no permitidos: se registran como aviso
         nivel = logging.WARNING if codigo in (401, 403) else logging.INFO
         log.log(nivel, "%s %s -> %s: %s", request.method, request.url.path, codigo, exc)
-        return JSONResponse(status_code=codigo, content={"error": str(exc)})
+        contenido = {"error": str(exc)}
+        if isinstance(exc, BorradoRequiereConfirmacion):
+            contenido.update(confirmacion=exc.confirmacion,
+                             saldos=[{"usuario_id": uid, "saldo": saldo}
+                                     for uid, saldo in sorted(exc.saldos.items())])
+        return JSONResponse(status_code=codigo, content=contenido)
 
     # Todo error sale con el mismo formato, {"error": "<mensaje claro>"}, y nunca con
     # trazas ni detalles internos: el detalle técnico queda solo en el log del servidor.

@@ -110,7 +110,11 @@ Con el entorno virtual activo:
 pytest
 ```
 
-Las pruebas no tocan ninguna base de datos ni servicio externo reales: `tests/conftest.py` vacía las variables de conexión y los servicios externos se sustituyen por versiones simuladas. Es el mismo comando que ejecuta la integración continua.
+Por defecto, las pruebas no tocan ninguna base de datos ni servicio externo reales: `tests/conftest.py` vacía las variables de conexión y los servicios externos se sustituyen por versiones simuladas. Es el mismo comando que ejecuta la integración continua.
+
+El borrado de un gasto con pagos posteriores entre las personas implicadas requiere una confirmación vinculada al estado económico mostrado. Los pagos se conservan. Crear y borrar gastos y registrar pagos se serializan en memoria; en MongoDB se ejecutan en una transacción por grupo. MongoDB debe ser un replica set, como Atlas; un servidor local standalone no admite estas operaciones transaccionales. Durante la primera actualización deben dejar de atender peticiones las instancias antiguas, que aún no utilizan la transacción por grupo.
+
+Para verificar las transacciones sin producción, se puede ejecutar `pytest` con `SPLITMATE_TEST_MONGO_URI=mongodb://127.0.0.1:27018/?replicaSet=splitmate_test`. Solo se aceptan direcciones de loopback sin credenciales y cada prueba crea una base temporal con un nombre único. Sin esa variable se conserva `mongomock`, con una sesión simulada que no prueba el aislamiento ni el rollback del motor. Las pruebas del flujo JavaScript se ejecutan desde `pytest` si hay Node.js disponible y no requieren paquetes npm.
 
 ## Variables de entorno
 

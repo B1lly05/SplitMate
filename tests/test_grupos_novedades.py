@@ -1,7 +1,6 @@
 """Pesos por persona, línea de actividad, recordatorios e invitaciones."""
 from datetime import datetime, timedelta, timezone
 
-import mongomock
 import pytest
 
 from back.datos.grupos_memoria import RepositorioGruposMemoria
@@ -30,15 +29,15 @@ class Reloj:
 
 
 @pytest.fixture(params=["memoria", "mongo"])
-def pila(request):
+def pila(request, mongo_grupos):
     reloj, enviador = Reloj(), EnviadorSimulado()
     if request.param == "memoria":
         usuarios = ServicioUsuarios(RepositorioMemoria(), True)
         repo = RepositorioGruposMemoria()
     else:
-        base = mongomock.MongoClient()["pruebas"]
+        base, iniciar_sesion = mongo_grupos
         usuarios = ServicioUsuarios(RepositorioUsuariosMongo(base), True)
-        repo = RepositorioGruposMongo(base)
+        repo = RepositorioGruposMongo(base, iniciar_sesion=iniciar_sesion)
     servicio = ServicioGrupos(repo, usuarios, enviador, BASE, reloj=reloj)
     gente = {n: usuarios.registrar(f"{n}@ejemplo.com", "clave-segura-1")
              for n in ("ana", "beto", "carla")}

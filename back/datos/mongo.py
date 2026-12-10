@@ -1,10 +1,13 @@
 """Implementación de los repositorios sobre MongoDB (capa de acceso a datos)."""
 import hashlib
+from contextvars import ContextVar
 from datetime import timezone
 from typing import Optional
 
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
 
 from back.logica.errores import EmailDuplicado
 from back.logica.modelos import (
@@ -155,7 +158,9 @@ class RepositorioTokensMongo(RepositorioTokens):
 
 
 class RepositorioGruposMongo(RepositorioGrupos):
-    def __init__(self, base):
+    def __init__(self, base, iniciar_sesion=None):
+        self._iniciar_sesion = iniciar_sesion or base.client.start_session
+        self._sesion = ContextVar("sesion_grupos", default=None)
         self._grupos = base["grupos"]
         self._gastos = base["gastos"]
         self._liquidaciones = base["liquidaciones"]
@@ -169,10 +174,30 @@ class RepositorioGruposMongo(RepositorioGrupos):
         self._gastos.create_index("grupo_id")
         self._liquidaciones.create_index("grupo_id")
 
+    def _opciones(self):
+        sesion = self._sesion.get()
+        return {"session": sesion} if sesion is not None else {}
+
+    def ejecutar_en_grupo(self, grupo_id, operacion):
+        with self._iniciar_sesion() as sesion:
+            def ejecutar(actual):
+                token = self._sesion.set(actual)
+                try:
+                    # Todos los cambios económicos escriben el mismo documento.
+                    # Así no pueden validar simultáneamente dos snapshots distintos.
+                    self._grupos.update_one({"_id": grupo_id},
+                                            {"$inc": {"revision_economica": 1}}, **self._opciones())
+                    return operacion()
+                finally:
+                    self._sesion.reset(token)
+            return sesion.with_transaction(ejecutar, read_concern=ReadConcern("snapshot"),
+                                           write_concern=WriteConcern("majority"))
+
     def _siguiente(self, nombre: str) -> int:
         doc = self._contadores.find_one_and_update(
             {"_id": nombre}, {"$inc": {"valor": 1}},
             upsert=True, return_document=ReturnDocument.AFTER,
+            **self._opciones(),
         )
         return doc["valor"]
 
@@ -204,7 +229,7 @@ class RepositorioGruposMongo(RepositorioGrupos):
         return self._a_grupo(doc)
 
     def obtener_grupo(self, id):
-        return self._a_grupo(self._grupos.find_one({"_id": id}))
+        return self._a_grupo(self._grupos.find_one({"_id": id}, **self._opciones()))
 
     def listar_grupos_de(self, usuario_id):
         return [self._a_grupo(d) for d in self._grupos.find({"miembros": usuario_id}).sort("_id", 1)]
@@ -218,33 +243,35 @@ class RepositorioGruposMongo(RepositorioGrupos):
                "importe": importe, "pagador_id": pagador_id,
                "participantes": list(participantes), "creado_por": creado_por, "fecha": fecha,
                "pesos": {str(k): v for k, v in (pesos or {}).items()}}
-        self._gastos.insert_one(doc)
+        self._gastos.insert_one(doc, **self._opciones())
         return self._a_gasto(doc)
 
     def obtener_gasto(self, id):
-        return self._a_gasto(self._gastos.find_one({"_id": id}))
+        return self._a_gasto(self._gastos.find_one({"_id": id}, **self._opciones()))
 
     def listar_gastos(self, grupo_id):
-        return [self._a_gasto(d) for d in self._gastos.find({"grupo_id": grupo_id}).sort("_id", 1)]
+        return [self._a_gasto(d) for d in self._gastos.find(
+            {"grupo_id": grupo_id}, **self._opciones()).sort("_id", 1)]
 
     def eliminar_gasto(self, id):
-        self._gastos.delete_one({"_id": id})
+        self._gastos.delete_one({"_id": id}, **self._opciones())
 
     def crear_liquidacion(self, grupo_id, de_id, a_id, importe, fecha):
         doc = {"_id": self._siguiente("liquidaciones"), "grupo_id": grupo_id, "de_id": de_id,
                "a_id": a_id, "importe": importe, "fecha": fecha}
-        self._liquidaciones.insert_one(doc)
+        self._liquidaciones.insert_one(doc, **self._opciones())
         return self._a_liquidacion(doc)
 
     def listar_liquidaciones(self, grupo_id):
         return [self._a_liquidacion(d)
-                for d in self._liquidaciones.find({"grupo_id": grupo_id}).sort("_id", 1)]
+                for d in self._liquidaciones.find(
+                    {"grupo_id": grupo_id}, **self._opciones()).sort("_id", 1)]
 
 
     def registrar_actividad(self, grupo_id, usuario_id, tipo, datos, fecha):
         doc = {"_id": self._siguiente("actividad"), "grupo_id": grupo_id,
                "usuario_id": usuario_id, "tipo": tipo, "datos": dict(datos), "fecha": fecha}
-        self._actividad.insert_one(doc)
+        self._actividad.insert_one(doc, **self._opciones())
         return Actividad(doc["_id"], grupo_id, usuario_id, tipo, doc["datos"], fecha)
 
     def listar_actividad(self, grupo_id, limite):

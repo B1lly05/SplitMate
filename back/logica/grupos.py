@@ -1,13 +1,17 @@
 """Grupos de gasto compartido: reglas de negocio. Todos los permisos se comprueban aquí,
 en el servidor: ser miembro del grupo es lo que da acceso a verlo y a tocarlo."""
+import hashlib
+import json
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from typing import Callable
 
 from back.logica.correo import EnviadorCorreo, ErrorEnvio
 from back.logica.errores import (
-    CorreoNoEnviado, DatosInvalidos, GrupoNoEncontrado, NoAutorizado, UsuarioNoEncontrado,
+    BorradoRequiereConfirmacion, CorreoNoEnviado, DatosInvalidos, GrupoNoEncontrado,
+    NoAutorizado, UsuarioNoEncontrado,
     YaEsMiembro,
 )
 from back.logica.modelos import (
@@ -34,6 +38,15 @@ MENSAJE_NO_ENCONTRADO = "El grupo no existe o no eres miembro"
 
 def _ahora() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _operacion_economica(metodo):
+    @wraps(metodo)
+    def ejecutar(self, usuario, grupo_id, *args, **kwargs):
+        self._grupo_de_miembro(usuario, grupo_id)
+        return self.grupos.ejecutar_en_grupo(
+            grupo_id, lambda: metodo(self, usuario, grupo_id, *args, **kwargs))
+    return ejecutar
 
 
 @dataclass
@@ -170,6 +183,7 @@ class ServicioGrupos:
         return grupo, "invitado"
 
     # --- gastos ---------------------------------------------------------------
+    @_operacion_economica
     def registrar_gasto(self, usuario: Usuario, grupo_id: int, concepto: str, importe: int,
                         pagador_id: int, participantes: list[int],
                         pesos: dict[int, int] | None = None) -> Gasto:
@@ -212,7 +226,9 @@ class ServicioGrupos:
         log.info("Gasto creado id=%s en el grupo id=%s", gasto.id, grupo.id)
         return gasto
 
-    def eliminar_gasto(self, usuario: Usuario, grupo_id: int, gasto_id: int) -> None:
+    @_operacion_economica
+    def eliminar_gasto(self, usuario: Usuario, grupo_id: int, gasto_id: int,
+                       confirmacion: str | None = None) -> None:
         grupo = self._grupo_de_miembro(usuario, grupo_id)
         gasto = self.grupos.obtener_gasto(gasto_id)
         if gasto is None or gasto.grupo_id != grupo.id:
@@ -221,12 +237,32 @@ class ServicioGrupos:
         if usuario.id not in (gasto.creado_por, grupo.creador_id):
             log.warning("Borrado de gasto no permitido id=%s por usuario id=%s", gasto_id, usuario.id)
             raise NoAutorizado("Solo quien registró el gasto o creó el grupo puede eliminarlo")
+        gastos, pagos, _, _ = self._saldos(grupo)
+        involucrados = set(gasto.participantes) | {gasto.pagador_id}
+        fecha_gasto = datetime.fromisoformat(gasto.fecha)
+        relacionados = any(
+            p.de_id in involucrados and p.a_id in involucrados
+            and datetime.fromisoformat(p.fecha) > fecha_gasto for p in pagos
+        )
+        if relacionados:
+            # La huella no concede permisos: vincula la confirmación al usuario,
+            # al gasto y al estado económico completo que se acaba de consultar.
+            estado = {"usuario_id": usuario.id, "grupo": asdict(grupo), "gasto_id": gasto.id,
+                      "gastos": [asdict(g) for g in sorted(gastos, key=lambda g: g.id)],
+                      "liquidaciones": [asdict(p) for p in sorted(pagos, key=lambda p: p.id)]}
+            huella = hashlib.sha256(json.dumps(estado, sort_keys=True).encode()).hexdigest()
+            if confirmacion != huella:
+                saldos = calcular_saldos([g for g in gastos if g.id != gasto.id], pagos)
+                for uid in grupo.miembros:
+                    saldos.setdefault(uid, 0)
+                raise BorradoRequiereConfirmacion(saldos, huella)
         self.grupos.eliminar_gasto(gasto.id)
         self._anotar(grupo.id, usuario.id, "gasto_eliminado",
                      concepto=gasto.concepto, importe=gasto.importe)
         log.info("Gasto eliminado id=%s del grupo id=%s", gasto.id, grupo.id)
 
     # --- pagos entre miembros -------------------------------------------------
+    @_operacion_economica
     def registrar_liquidacion(self, usuario: Usuario, grupo_id: int, de_id: int, a_id: int,
                               importe: int) -> Liquidacion:
         grupo = self._grupo_de_miembro(usuario, grupo_id)

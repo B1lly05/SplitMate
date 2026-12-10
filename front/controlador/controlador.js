@@ -181,7 +181,17 @@ async function alGuardarGasto({ concepto, importe, pagadorId, participantes, pes
 
 const alEliminarGasto = (gastoId) => conOcupado("grupo", async () => {
   if (!vista.confirmar("¿Eliminar este gasto? Los saldos se recalcularán.")) return;
-  await api.eliminarGasto(grupoActual.id, gastoId);
+  let confirmacion;
+  while (true) {
+    try {
+      await api.eliminarGasto(grupoActual.id, gastoId, confirmacion);
+      break;
+    } catch (error) {
+      if (error.estado !== 409 || !error.datos?.confirmacion || !error.datos?.saldos) throw error;
+      if (!vista.confirmarBorradoGasto(error.message, error.datos.saldos, grupoActual.miembros)) return;
+      confirmacion = error.datos.confirmacion;
+    }
+  }
   await abrirGrupo(grupoActual.id, "Gasto eliminado.");
 });
 

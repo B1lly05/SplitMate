@@ -188,6 +188,17 @@ export function confirmar(texto) {
   return window.confirm(texto);
 }
 
+export function confirmarBorradoGasto(mensaje, saldos, miembros) {
+  const lineas = saldos.map(({ usuario_id, saldo }) => {
+    const persona = miembros.find(m => m.id === usuario_id);
+    const nombre = persona ? nombreCorto(persona) : `Persona ${usuario_id}`;
+    const situacion = saldo < 0 ? `deberá ${euros(-saldo)}`
+      : saldo > 0 ? `se le deberán ${euros(saldo)}` : "quedará a cero";
+    return `${nombre}: ${situacion}.`;
+  });
+  return confirmar(`${mensaje}\n\nSaldos después de eliminar el gasto:\n${lineas.join("\n")}\n\n¿Confirmas la eliminación conservando los pagos?`);
+}
+
 export function ocupado(estaOcupado) {
   document.body.classList.toggle("ocupado", estaOcupado); // enciende la barra de carga de arriba
   for (const boton of document.querySelectorAll("button")) {

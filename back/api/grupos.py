@@ -1,6 +1,6 @@
 """Endpoints de grupos, gastos y pagos. La API solo traduce HTTP: las reglas y los
 permisos están en la capa de lógica."""
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Body, Depends, Response
 from pydantic import BaseModel
 
 from back.api.dependencias import get_grupos, usuario_de_sesion
@@ -34,6 +34,10 @@ class LiquidacionEntrada(BaseModel):
     de_id: int
     a_id: int
     importe: int            # céntimos
+
+
+class BorradoGastoEntrada(BaseModel):
+    confirmacion: str
 
 
 def _detalle_a_json(d: DetalleGrupo) -> dict:
@@ -108,9 +112,11 @@ def crear_gasto(grupo_id: int, datos: GastoEntrada,
 
 @router.delete("/{grupo_id}/gastos/{gasto_id}", status_code=204)
 def eliminar_gasto(grupo_id: int, gasto_id: int,
+                   datos: BorradoGastoEntrada | None = Body(default=None),
                    usuario: Usuario = Depends(usuario_de_sesion),
                    servicio: ServicioGrupos = Depends(get_grupos)):
-    servicio.eliminar_gasto(usuario, grupo_id, gasto_id)
+    servicio.eliminar_gasto(usuario, grupo_id, gasto_id,
+                           confirmacion=datos.confirmacion if datos else None)
     return Response(status_code=204)
 
 
