@@ -1,14 +1,15 @@
 ---
 type: Requisitos
-title: Requisitos de los Sprints 1 y 2
-description: Cada requisito del Sprint 1 (especificación) y del Sprint 2 (reparto de gastos) con su estado, cómo probarlo y la evidencia que lo respalda.
-timestamp: 2026-12-02
+title: Requisitos de los Sprints 1 a 3
+description: Cada requisito del Sprint 1 (especificación) y del Sprint 2 (reparto de gastos), los cambios del Sprint 3 y las mejoras aceptadas, con su estado, cómo probarlo y la evidencia que lo respalda.
+timestamp: 2026-12-12
 ---
 
 # Requisitos
 
 - [Sprint 1](#sprint-1): base de la aplicación (usuarios, sesión, roles, capas, base de datos y despliegue).
 - [Sprint 2](#sprint-2--reparto-de-gastos): reparto de gastos (RF-11 a RF-20, RNF-09 y RNF-10, y la mejora MJ-01), con los pasos para probar cada requisito en la URL pública.
+- [Sprint 3](#sprint-3--aportaciones-recibidas): requisitos del Sprint 2 que cambian por las aportaciones integradas y mejoras aceptadas para el backlog (MJ-02 a MJ-09).
 
 ## Sprint 1
 
@@ -97,3 +98,29 @@ No son funciones nuevas sino cambios sobre lo que ya había.
 | ID | Mejora | Criterios de aceptación | Estado | Evidencia |
 |---|---|---|---|---|
 | MJ-01 | Interfaz rediseñada | Tema oscuro con la marca de SplitMate; se usa igual en el móvil (navegación inferior); los saldos se animan al cambiar; las fuentes van en el repositorio, sin cargar nada de otros sitios; con «reducir movimiento» activado en el sistema no hay animaciones. | hecho | `front/gui/index.html`, `estilos.css` y `vista.js`; fuentes en `front/gui/fuentes/` (`woff2` con sus licencias); `estilos.css` respeta `prefers-reduced-motion`. `tests/test_front.py` comprueba que se sirven los archivos, fuentes incluidas; el aspecto no tiene pruebas automáticas. PR #33 ([D-18](decisiones.md)). |
+
+## Sprint 3 · Aportaciones recibidas
+
+En el Sprint 3 no se fijaron requisitos nuevos: el trabajo fue participar en otros repositorios y responder a lo que llegó a SplitMate (ver [sprint-3.md](sprint-3.md)). Esta sección recoge cómo cambian los requisitos del Sprint 2 con las aportaciones integradas y las mejoras aceptadas para más adelante.
+
+### Requisitos del Sprint 2 que cambian
+
+| ID | Cambio | Cómo probarlo (criterios de aceptación) | Estado | Evidencia |
+|---|---|---|---|---|
+| RF-13 | Los gastos nuevos solo admiten cuentas activas, y el reparto rechaza participantes vacíos o repetidos | B elimina su cuenta; A abre «+ Añadir gasto» en el grupo y B no aparece ni como pagador ni en el reparto. Los gastos anteriores con B se siguen viendo. Por la API, un gasto con B devuelve 400 y no se guarda nada. | hecho | PR #41: `test_no_se_puede_registrar_gasto_con_cuenta_eliminada` y `test_un_gasto_con_cuenta_eliminada_devuelve_400_sin_escribir`. PR #26: `test_repartir_rechaza_lista_de_participantes_vacia` y `test_repartir_rechaza_participantes_duplicados` en `tests/test_saldos.py`. |
+| RF-14 | La propuesta de pagos ya no promete el mínimo | Con tres o más personas, nunca hay más pagos que personas con saldo menos uno. | hecho (redacción) | PR #46 ([D-22](decisiones.md)). El cálculo exacto en grupos pequeños es MJ-02. |
+| RF-15 | Un pago no puede superar lo que se debe | Con una deuda de 10 €, registrar un pago de 500 € devuelve 400 con «como mucho 10,00 €» y los saldos no cambian. Pagar sin deber nada, o a quien no le deben nada, también se rechaza. | hecho | PR #29: `test_un_pago_mayor_que_la_deuda_se_rechaza_e_indica_el_maximo`, `test_tras_un_pago_parcial_el_maximo_es_lo_que_queda` y `test_un_pago_mayor_que_la_deuda_devuelve_400_y_no_cambia_los_saldos`. |
+| RF-12, RF-19 | El máximo de 50 grupos por persona se respeta también al añadirla o al aceptar una invitación | Con una cuenta que ya está en 50 grupos, añadirla a otro da error y no entra. Si tiene una invitación pendiente, no se acepta y sigue vigente hasta que caduque o la persona salga de algún grupo. | hecho | PR #44: `test_no_se_puede_superar_el_maximo_de_grupos_al_ser_anadido` y `test_una_invitacion_no_mete_a_alguien_que_ya_esta_en_el_maximo` en `tests/test_grupos_novedades.py`. |
+
+### Mejoras aceptadas
+
+| ID | Mejora | Criterios de aceptación | Estado | Origen |
+|---|---|---|---|---|
+| MJ-02 | Pagos sugeridos con el mínimo exacto en grupos pequeños | Con el caso de la #40 (Ana −6, Bruno −4, Carla +4, Diego +3 y Eva +3) propone tres pagos. Con más de 12 personas con saldo distinto de cero se mantiene el método actual. | pendiente | #40, [D-22](decisiones.md) |
+| MJ-03 | Confirmar el borrado de un gasto con pagos posteriores | Si después del gasto hay pagos entre sus participantes, la API responde 409 y no borra nada hasta que se confirma; la interfaz enseña cómo quedarán los saldos. Los pagos no se borran. | en revisión (PR #45) | #42, [D-23](decisiones.md) |
+| MJ-04 | Salir de un grupo | Con el saldo a 0, «Salir del grupo» saca a la persona y queda en la actividad. Con saldo distinto de 0 se rechaza. Quien creó el grupo no puede salir mientras queden otros miembros. | pendiente | #39, [D-24](decisiones.md) |
+| MJ-05 | Invitación que hay que aceptar también con cuenta | Añadir a alguien que ya tiene cuenta le envía una invitación y no entra en el grupo hasta aceptarla. Al aceptar se le avisa de que los gastos anteriores mantienen su reparto. | pendiente | Discussion #43, [D-25](decisiones.md) |
+| MJ-06 | Borrar un pago registrado por error | Solo quien paga o quien cobra puede borrarlo; el borrado queda en la actividad y los saldos se recalculan. | pendiente | #23, [D-26](decisiones.md) |
+| MJ-07 | Gastos recurrentes semanales y mensuales | El gasto se crea solo en cada fecha con el mismo pagador y reparto, sin duplicados aunque lleguen dos peticiones a la vez; «Dejar de repetir» lo quita. No se generan gastos para cuentas eliminadas. | en revisión (PR #38) | #37 |
+| MJ-08 | Exportar los gastos de un grupo a CSV | Solo miembros del grupo; importes con dos decimales; conceptos con comillas, separadores o saltos de línea bien exportados; lo que pueda parecer una fórmula se exporta como texto; mensaje claro si no hay gastos. | pendiente | #24 |
+| MJ-09 | Filtrar o buscar gastos dentro de un grupo | En la lista de gastos se puede buscar por concepto y filtrar por pagador, sin peticiones nuevas al servidor. | pendiente | #27 |

@@ -2,6 +2,8 @@
 
 Del más reciente al más antiguo. Formato: fecha · evento · enlace. Las fechas salen de `git log` (fecha del commit de integración). Repositorio: https://github.com/B1lly05/SplitMate
 
+- 2026-12-10 · Decisiones D-22 a D-26, cronología y redacción de RF-14 · [PR #46](https://github.com/B1lly05/SplitMate/pull/46)
+- 2026-12-10 · Cierre del Sprint 3 · [sprint-3.md](sprint-3.md)
 - 2026-12-10 · Máximo de 50 grupos por persona también al añadirla a un grupo o al aceptar una invitación (aportación de DanielPozM) · [PR #44](https://github.com/B1lly05/SplitMate/pull/44)
 - 2026-12-09 · Los gastos nuevos ya no incluyen cuentas eliminadas (aportación de chemaa14) · [PR #41](https://github.com/B1lly05/SplitMate/pull/41)
 - 2026-12-07 · Validación de participantes vacíos o repetidos en el reparto (aportación de Alexuss28) · [PR #26](https://github.com/B1lly05/SplitMate/pull/26)
