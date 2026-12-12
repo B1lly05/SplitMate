@@ -1,8 +1,8 @@
 ---
 type: Sprint
 title: Sprint 2
-description: Objetivo, funcionalidades construidas desde el hito 4, pendientes, comprobaciones por verificar y retrospectiva provisional.
-timestamp: 2026-11-30
+description: Objetivo, funcionalidades construidas desde el hito 4, pendientes, comprobaciones por verificar y retrospectiva.
+timestamp: 2026-12-12
 ---
 
 # Sprint 2
@@ -11,7 +11,7 @@ timestamp: 2026-11-30
 
 Por verificar: el texto literal de la especificación del Sprint 2, que no estaba disponible al escribir este documento. Los requisitos de abajo los ha fijado la persona autora para SplitMate.
 
-**Estado:** en curso. Referencia: `main` en el commit `9b45608` (2026-11-30). El sprint arranca después de la etiqueta `hito-4` (commit `d619976`, 2026-11-16) y todavía no tiene etiquetas propias: `git tag` solo muestra `hito-1` a `hito-4`.
+**Estado:** cerrado; el trabajo posterior está en [sprint-3.md](sprint-3.md). Referencia: `main` en el commit `9b45608` (2026-11-30). El sprint arranca después de la etiqueta `hito-4` (commit `d619976`, 2026-11-16) y todavía no tiene etiquetas propias: `git tag` solo muestra `hito-1` a `hito-4`.
 
 ## Requisitos
 
@@ -23,7 +23,7 @@ La lista de requisitos del sprint, con los pasos para probar cada uno y su evide
 | RF-12 | Añadir miembros por email | hecho | #21 |
 | RF-13 | Registrar y borrar gastos | hecho | #21 |
 | RF-14 | Saldos y propuesta de pagos mínima | hecho | #21 |
-| RF-15 | Registrar pagos entre miembros | hecho | #21 (y #29 en revisión) |
+| RF-15 | Registrar pagos entre miembros | hecho | #21 (en el Sprint 3, el PR #29 limita el importe a lo que se debe) |
 | RF-16 | Partes por persona en cada gasto | hecho | #22 |
 | RF-17 | Línea de actividad del grupo | hecho | #22 |
 | RF-18 | Recordatorio por correo a quien debe dinero | hecho | #22 |
@@ -66,13 +66,11 @@ Con los requisitos de la tabla la aplicación cumple el objetivo del sprint. Los
 | Que los datos (usuarios y grupos) persistan al desplegar una revisión nueva | RNF-01 | Registrar un usuario, forzar un despliegue e iniciar sesión otra vez. |
 | Que la URL pública responda | RNF-05 | Abrir la URL del README. |
 | Resultado de las ejecuciones del CI, también entre el 2026-11-17 y el 2026-11-30 | PRO-02 | Pestaña Actions de GitHub. |
-| Que cada PR pasó el CI antes de integrarse, cómo se integró `9b45608`, estado de los PR #26 y #29 y origen de los commits iniciales | PRO-01 | Pestaña Pull requests de GitHub. |
+| Que cada PR pasó el CI antes de integrarse, cómo se integró `9b45608`, y origen de los commits iniciales (los PR #26 y #29 se integraron el 2026-12-07) | PRO-01 | Pestaña Pull requests de GitHub. |
 | Activador de Cloud Build sobre `main` y último despliegue | PRO-03 | Consola de Google Cloud. |
 | Fecha límite de cada sprint y texto literal de su especificación | Sprint | Tablero y PDF de cada especificación. |
 
-## Retrospectiva provisional
-
-El sprint sigue en curso; esta sección se cierra cuando termine.
+## Retrospectiva
 
 ### Hechos
 

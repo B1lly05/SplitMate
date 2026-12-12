@@ -2,7 +2,7 @@
 type: Decisiones
 title: Decisiones de diseño
 description: Decisiones técnicas y de proceso detectadas en el repositorio, con su motivo y su estado.
-timestamp: 2026-12-10
+timestamp: 2026-12-12
 ---
 
 # Decisiones
@@ -164,3 +164,9 @@ Cada decisión indica qué se decidió, por qué y su estado. Los motivos que ci
 - **Qué se decidió:** se podrá borrar un pago. Solo pueden hacerlo las mismas personas que pueden registrarlo, quien paga o quien cobra, y el borrado queda en la actividad del grupo ([issue #23](https://github.com/B1lly05/SplitMate/issues/23)).
 - **Por qué:** desde el [PR #29](https://github.com/B1lly05/SplitMate/pull/29) no se puede registrar un pago mayor que la deuda, pero sí equivocarse de persona o de importe dentro del límite. Registrar el pago contrario deja en el historial dos movimientos que no ocurrieron, y limitar quién lo borra evita que un tercero haga desaparecer un pago real.
 - **Estado:** aceptada, en el backlog.
+
+## D-27 Mejoras de arquitectura a partir de la charla de Jerry Nixon
+
+- **Qué se decidió:** aplicar primero dos mejoras baratas, logs estructurados con un identificador por petición y reintentos con espera exponencial en las llamadas a Brevo y a los proveedores de OAuth. Se aplazan la cola para los correos, la caché de saldos, los avisos en tiempo real, el modo sin conexión y las cabeceras de caché de los estáticos, y no se aplican CQRS, réplicas de lectura, microservicios, bus de mensajes ni API Gateway.
+- **Por qué:** el criterio de la charla es usar la arquitectura más sencilla que cubra las necesidades y aplazar lo que todavía no hace falta. Hoy los logs no permiten seguir una petición de principio a fin y un fallo pasajero de Brevo acaba en un 503 (D-20). El resto no resuelve un problema medido en SplitMate, y la telemetría es lo que dará los datos para decidirlo.
+- **Estado:** propuesta, pendiente de implementar.

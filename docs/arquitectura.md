@@ -2,7 +2,7 @@
 type: Arquitectura
 title: Arquitectura de SplitMate
 description: Capas del backend y del frontend, fronteras entre ellas y tabla de endpoints.
-timestamp: 2026-11-30
+timestamp: 2026-12-12
 ---
 
 # Arquitectura
@@ -73,7 +73,7 @@ Cómo se cumplen en el código:
 | POST | `/grupos/{grupo_id}/liquidaciones` | Quien paga o quien cobra. |
 | POST | `/grupos/{grupo_id}/recordatorios` | Quien cobra (el recordatorio es a quien le debe). |
 
-Además, `/front/…` sirve los archivos estáticos y FastAPI genera la documentación interactiva en `/docs`. Las rutas de `/grupos` pertenecen al Sprint 2 (ver [sprint-2.md](sprint-2.md) y [decisiones.md](decisiones.md), D-14).
+Además, `/front/…` sirve los archivos estáticos y FastAPI genera la documentación interactiva en `/docs`. Las rutas de `/grupos` pertenecen al Sprint 2 (ver [sprint-2.md](sprint-2.md) y [decisiones.md](decisiones.md), D-14). Desde el PR #41 (Sprint 3), `GET /grupos/{grupo_id}` incluye el estado de la cuenta de cada miembro, y el formulario de gasto solo ofrece las cuentas activas. Las mejoras de arquitectura previstas están en [D-27](decisiones.md).
 
 ## Errores HTTP
 
